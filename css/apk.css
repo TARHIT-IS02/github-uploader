@@ -181,8 +181,17 @@
 .apk-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
+  min-height: 34px;
   margin-bottom: 16px;
+}
+.apk-head-l,
+.apk-head-r {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 .apk-pill {
   display: inline-flex;
@@ -196,13 +205,58 @@
   font-size: 14px;
   font-weight: 700;
 }
+.apk-head .apk-pill {
+  height: 34px;
+  min-height: 34px;
+  max-height: 34px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  line-height: 1;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.apk-head .btn.apk-actions-top,
+#btnApkActionsTop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  min-height: 34px;
+  max-height: 34px;
+  padding: 0 12px;
+  gap: 6px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.apk-head .apk-refresh-top,
+#btnApkRefreshTop {
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  max-height: 34px;
+  flex: 0 0 34px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  padding: 0;
+}
 .apk-pill .ic { color: var(--accent); }
 
 .apk-modes {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 16px;
+}
+.apk-mode {
+  aspect-ratio: auto;
+  min-height: 112px;
+  padding: 16px 12px;
+  border-radius: 18px;
 }
 .apk-mode.on {
   border-color: var(--accent);
@@ -409,6 +463,7 @@ main {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-height: 34px;
   margin-bottom: 16px;
 }
 .pages-head-l {
@@ -734,6 +789,67 @@ main {
   }
   #apkMonitorCard #btnApkRefresh,
   #apkMonitorCard #btnApkCollapse {
+    width: 32px;
+    flex-basis: 32px;
+  }
+}
+
+/* Match boxy Build Process status badge & timer to collapse arrow height */
+#pagesBuildBox .mon-head {
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+#pagesBuildBox .mon-head-l,
+#pagesBuildBox .mon-head-r {
+  gap: 6px;
+  flex-shrink: 0;
+}
+#pagesBuildBox .mon-head-l {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#pagesBuildBox .pages-badge,
+#pagesBuildBox .mon-timer,
+#pagesBuildBox #btnPagesCollapse {
+  height: 34px;
+  min-height: 34px;
+  border-radius: 10px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+#pagesBuildBox .pages-badge {
+  padding: 0 11px;
+  font-size: 12px;
+  line-height: 1;
+}
+#pagesBuildBox .mon-timer {
+  padding: 0 10px;
+  font-size: 12px;
+  line-height: 1;
+}
+#pagesBuildBox #btnPagesCollapse {
+  width: 34px;
+  flex-basis: 34px;
+  padding: 0;
+}
+@media (max-width: 420px) {
+  #pagesBuildBox .pages-badge,
+  #pagesBuildBox .mon-timer,
+  #pagesBuildBox #btnPagesCollapse {
+    height: 32px;
+    min-height: 32px;
+    border-radius: 9px;
+  }
+  #pagesBuildBox .pages-badge,
+  #pagesBuildBox .mon-timer {
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+  #pagesBuildBox #btnPagesCollapse {
     width: 32px;
     flex-basis: 32px;
   }

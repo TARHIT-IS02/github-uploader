@@ -451,38 +451,49 @@ async function mgDelFiles(keys) {
 
   const totalFiles = mg.tree.filter(x => x.type !== 'tree').length;
   const deletingAll = hit.length >= totalFiles;
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   async function deleteViaContents(files) {
+    const total = files.length;
+    const conc = Math.min(8, total);
+    let idx = 0;
     let done = 0;
-    for (const x of files) {
-      done++;
-      if (files.length > 1) toast(`Deleting ${done}/${files.length}…`, 'info', { sticky: true });
-      let sha = x.sha;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          await ghFetch(`${RP(mg.repo)}/contents/${encPath(x.path)}`, {
-            method: 'DELETE',
-            body: JSON.stringify({
-              message: `Delete ${x.path} via GitHub Uploader`,
-              sha,
-              branch: mg.branch
-            })
-          });
-          break;
-        } catch (err) {
-          if (err && err.status === 404) break;
-          if (err && err.status === 409 && attempt === 0) {
-            try {
-              const meta = await ghFetch(`${RP(mg.repo)}/contents/${encPath(x.path)}?ref=${encodeURIComponent(mg.branch)}`);
-              if (meta && meta.sha) { sha = meta.sha; continue; }
-            } catch (_) {}
+    let firstErr = null;
+    const worker = async () => {
+      while (idx < total && !firstErr) {
+        const x = files[idx++];
+        let sha = x.sha;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          try {
+            await ghFetch(`${RP(mg.repo)}/contents/${encPath(x.path)}`, {
+              method: 'DELETE',
+              body: JSON.stringify({
+                message: `Delete ${x.path} via GitHub Uploader`,
+                sha,
+                branch: mg.branch
+              })
+            });
+            break;
+          } catch (err) {
+            if (err && err.status === 404) break;
+            if (err && err.status === 409 && attempt < 3) {
+              await new Promise(r => setTimeout(r, 150 * (attempt + 1) + Math.random() * 120));
+              try {
+                const meta = await ghFetch(`${RP(mg.repo)}/contents/${encPath(x.path)}?ref=${encodeURIComponent(mg.branch)}`);
+                if (meta && meta.sha) { sha = meta.sha; continue; }
+              } catch (_) {}
+            }
+            if (!firstErr) firstErr = err;
+            return;
           }
-          throw err;
+        }
+        done++;
+        if (total > 1 && (done === total || done % 2 === 0 || done === 1)) {
+          toast(`Deleting ${done}/${total}…`, 'info', { sticky: true });
         }
       }
-      if (files.length > 5 && done < files.length) await sleep(120);
-    }
+    };
+    await Promise.all(Array.from({ length: conc }, worker));
+    if (firstErr) throw firstErr;
   }
 
   mg.busyOp = true;
@@ -615,18 +626,6 @@ async function mgNewFile() {
   }
 }
 
-function goneRepo(k) {
-  state.repos = state.repos.filter(r => r.full_name !== k);
-  if (state.username && (state.username + '/' + state.repo).toLowerCase() === k.toLowerCase()) {
-    state.connected = false;
-    state.repo = '';
-    $('inRepo').value = '';
-    persistCreds();
-  }
-  fillRepoSelect(state.repo ? state.username + '/' + state.repo : undefined);
-  render();
-}
-
 async function mgDelRepos(keys) {
   if (!mgGuard() || !keys.length) return;
   const one = keys.length === 1;
@@ -642,22 +641,55 @@ async function mgDelRepos(keys) {
   mg.busyOp = true;
   let ok = 0;
   let bad = 0;
+  let done = 0;
   let denied = false;
   let lastErr = '';
-  try {
-    for (const [i, k] of keys.entries()) {
-      toast(`Deleting ${k}… (${i + 1}/${keys.length})`, 'info', { sticky: true });
+  const deletedSet = new Set();
+  const total = keys.length;
+  const conc = Math.min(8, total);
+  let nextIdx = 0;
+
+  toast(
+    one ? `Deleting ${keys[0]}…` : `Deleting ${total} repositories…`,
+    'info',
+    { sticky: true }
+  );
+
+  const worker = async () => {
+    while (nextIdx < total) {
+      const k = keys[nextIdx++];
       try {
         await ghFetch(RP({ full_name: k }), { method: 'DELETE' });
         ok++;
-        mg.repos = mg.repos.filter(r => r.full_name !== k);
+        deletedSet.add(k);
         mg.sel.delete(k);
-        goneRepo(k);
       } catch (e) {
         bad++;
         lastErr = (e && e.message) || '';
         if (e && (e.status === 403 || e.status === 404)) denied = true;
       }
+      done++;
+      if (total > 1) {
+        toast(`Deleted ${done}/${total} repositories…`, 'info', { sticky: true });
+      }
+    }
+  };
+
+  try {
+    await Promise.all(Array.from({ length: conc }, worker));
+    if (deletedSet.size) {
+      const delLower = new Set([...deletedSet].map(x => x.toLowerCase()));
+      mg.repos = mg.repos.filter(r => !deletedSet.has(r.full_name));
+      state.repos = state.repos.filter(r => !deletedSet.has(r.full_name));
+      if (state.username && delLower.has((state.username + '/' + state.repo).toLowerCase())) {
+        state.connected = false;
+        state.repo = '';
+        $('inRepo').value = '';
+        persistCreds();
+        window.dispatchEvent(new CustomEvent('gh:repo-changed'));
+      }
+      fillRepoSelect(state.repo ? state.username + '/' + state.repo : undefined);
+      render();
     }
   } finally {
     mg.busyOp = false;

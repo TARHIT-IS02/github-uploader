@@ -171,3 +171,11 @@ summary.adv::-webkit-details-marker { display: none; }
 summary.adv span { flex: 1; }
 summary.adv .ic:last-child { transition: transform .2s; }
 details[open] > summary.adv .ic:last-child { transform: rotate(180deg); }
+
+#setReadmeText {
+  height: 156px;
+  min-height: 156px;
+  max-height: 156px;
+  resize: none;
+  overflow-y: auto;
+}

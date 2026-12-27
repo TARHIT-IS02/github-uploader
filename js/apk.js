@@ -1,12 +1,12 @@
 /* ==========================================================================
-   APK BUILD SECTION (Auto Workflow, Custom YAML File, Root ZIP & Live Monitor)
+   APK BUILD SECTION (Auto Workflow, Custom YAML File & Live Monitor)
    ========================================================================== */
-import { API, ZIP_MAX_ENTRIES, ZIP_MAX_TOTAL, state } from './state.js';
-import { $, ICON, put, fmtSize, fmtDur, encPath, plural, cleanPath, isJunkName, utf8ToBase64 } from './utils.js';
-import { ghFetch, setRef } from './api.js';
+import { API, state } from './state.js';
+import { $, ICON, put, fmtSize, stepDur, encPath, cleanPath, utf8ToBase64, wSet, wClear } from './utils.js';
+import { ghFetch } from './api.js';
 import { toast } from './ui.js';
+import { notify } from './notifications.js';
 import { loadZip } from './intake.js';
-import { toBase64 } from './upload.js';
 
 export const DEFAULT_APK_PATH = '.github/workflows/android-build.yml';
 
@@ -90,8 +90,6 @@ jobs:
 `;
 
 let apkMode = 'auto';
-let apkZipFile = null;
-let apkZipItems = [];
 let apkPushing = false;
 let onNeedConnect = () => {};
 
@@ -105,10 +103,41 @@ let monPollTimer = 0;
 let monTickTimer = 0;
 let monRepoKey = '';
 let monCollapsed = false;
+let awaitNewRunAfterPush = false;
+let prePushRunId = null;
+let refreshSeq = 0;
 const monLogCache = new Map();
-const utf8Dec = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const watchedRunIds = new Set();
+const AUTO_FAIL_KEY = 'ghUploaderAutoFailLogs';
+const autoDownloadedFailRuns = new Set();
+try {
+  const saved = JSON.parse(sessionStorage.getItem(AUTO_FAIL_KEY) || '[]');
+  if (Array.isArray(saved)) saved.forEach(id => autoDownloadedFailRuns.add(String(id)));
+} catch (_) {}
+
+function markFailAutoDownloaded(runId) {
+  const key = String(runId);
+  autoDownloadedFailRuns.add(key);
+  try {
+    sessionStorage.setItem(AUTO_FAIL_KEY, JSON.stringify([...autoDownloadedFailRuns].slice(-80)));
+  } catch (_) {}
+}
+
+function getActionsUrl() {
+  if (!state.username || !state.repo) return '#';
+  return `https://github.com/${encodeURIComponent(state.username)}/${encodeURIComponent(state.repo)}/actions`;
+}
+
+function syncApkActionsLink() {
+  const a = $('btnApkActionsTop');
+  if (!a) return;
+  const connected = !!(state.connected && state.username && state.repo);
+  a.href = connected ? getActionsUrl() : '#';
+  a.setAttribute('aria-disabled', String(!connected));
+}
 
 function setApkMode(mode) {
+  if (mode !== 'file') mode = 'auto';
   apkMode = mode;
   document.querySelectorAll('#apkModes [data-apk-mode]').forEach(btn => {
     const on = btn.dataset.apkMode === mode;
@@ -117,7 +146,6 @@ function setApkMode(mode) {
   });
   $('apkAutoPane').classList.toggle('hidden', mode !== 'auto');
   $('apkFilePane').classList.toggle('hidden', mode !== 'file');
-  $('apkZipPane').classList.toggle('hidden', mode !== 'zip');
   syncApkPushBtn();
 }
 
@@ -128,62 +156,10 @@ function syncApkPushBtn() {
     btn.disabled = true;
     return;
   }
-  if (apkMode === 'zip') {
-    btn.disabled = !apkZipItems.length;
-  } else if (apkMode === 'file') {
+  if (apkMode === 'file') {
     btn.disabled = !$('apkFilePath').value.trim() || !$('apkFileBody').value.trim();
   } else {
     btn.disabled = false;
-  }
-}
-
-async function handleApkZip(file) {
-  if (!file) return;
-  if (!/\.zip$/i.test(file.name) && file.type !== 'application/zip' && file.type !== 'application/x-zip-compressed') {
-    toast('Please choose a .zip file.', 'warn');
-    return;
-  }
-  try {
-    toast('Reading ZIP…', 'info', { sticky: true });
-    await loadZip();
-    const buf = await file.arrayBuffer();
-    const zip = await window.JSZip.loadAsync(buf);
-    const items = [];
-    let total = 0;
-    const entries = Object.values(zip.files).filter(e => !e.dir);
-    if (entries.length > ZIP_MAX_ENTRIES) {
-      toast(`This ZIP has more than ${ZIP_MAX_ENTRIES.toLocaleString()} files.`, 'err');
-      return;
-    }
-    for (const ent of entries) {
-      const rel = ent.unsafeOriginalName || ent.name;
-      const c = cleanPath(rel);
-      if (c.err || isJunkName(c.path)) continue;
-      const u8 = await ent.async('uint8array');
-      total += u8.byteLength;
-      if (total > ZIP_MAX_TOTAL) {
-        toast(`This ZIP is too large to open safely in the browser (${fmtSize(total)}).`, 'err');
-        return;
-      }
-      items.push({ path: c.path, bytes: u8, size: u8.byteLength });
-    }
-    if (!items.length) {
-      apkZipFile = null;
-      apkZipItems = [];
-      $('apkZipInfo').classList.add('hidden');
-      toast('No valid files found inside that ZIP.', 'warn');
-      syncApkPushBtn();
-      return;
-    }
-    apkZipFile = file;
-    apkZipItems = items;
-    put('apkZipName', file.name);
-    put('apkZipMeta', `${plural(items.length, 'file')} · ${fmtSize(total)} → repo root`);
-    $('apkZipInfo').classList.remove('hidden');
-    toast(`ZIP ready (${plural(items.length, 'file')})`);
-    syncApkPushBtn();
-  } catch (e) {
-    toast(e.message || 'Could not read ZIP file.', 'err');
   }
 }
 
@@ -218,132 +194,30 @@ async function pushSingleFile(repoBase, branch, path, contentText, commitMsg) {
   }
 }
 
-async function pushZipToRoot(repoBase, branch, items, zipName) {
-  let refExists = true;
-  let parentSha = null;
-  let baseTree = null;
-
-  try {
-    const ref = await ghFetch(`${repoBase}/git/ref/heads/${encPath(branch)}`);
-    parentSha = ref.object.sha;
-    const cm = await ghFetch(`${repoBase}/git/commits/${parentSha}`);
-    baseTree = cm.tree.sha;
-  } catch (e) {
-    if (e.status === 404 || e.status === 409) {
-      refExists = false;
-    } else {
-      throw e;
-    }
-  }
-
-  if (!refExists && items.length) {
-    const first = items[0];
-    await ghFetch(`${repoBase}/contents/${encPath(first.path)}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        message: `Initialize repository with ${zipName} via GitHub Uploader`,
-        content: await toBase64(new Blob([first.bytes]))
-      })
-    });
-    let ref;
-    try {
-      ref = await ghFetch(`${repoBase}/git/ref/heads/${encPath(branch)}`);
-      refExists = true;
-    } catch (_) {
-      const repoInfo = await ghFetch(repoBase);
-      ref = await ghFetch(`${repoBase}/git/ref/heads/${encPath(repoInfo.default_branch)}`);
-      refExists = false;
-    }
-    parentSha = ref.object.sha;
-    const cm = await ghFetch(`${repoBase}/git/commits/${parentSha}`);
-    baseTree = cm.tree.sha;
-    items = items.slice(1);
-    if (!items.length) return;
-  }
-
-  // Fast path: inline UTF-8 text files <= 1 MB directly into the Git Tree, upload binaries in high-concurrency pool
-  const treeEntries = new Array(items.length);
-  let nextIdx = 0;
-  let doneCnt = 0;
-  let inlineBytes = 0;
-  const INLINE_MAX = 1048576;
-  const INLINE_BUDGET = 96 * 1048576;
-  const concurrency = Math.min(48, items.length);
-
-  const workers = Array.from({ length: concurrency }, async () => {
-    while (nextIdx < items.length) {
-      const idx = nextIdx++;
-      const it = items[idx];
-      let inlined = false;
-      if (it.size > 0 && it.size <= INLINE_MAX && inlineBytes + it.size <= INLINE_BUDGET) {
-        try {
-          const text = utf8Dec.decode(it.bytes);
-          if (!text.includes('\0')) {
-            inlineBytes += text.length;
-            treeEntries[idx] = { path: it.path, mode: '100644', type: 'blob', content: text };
-            inlined = true;
-          }
-        } catch (_) {}
-      }
-      if (!inlined) {
-        const blob = await ghFetch(`${repoBase}/git/blobs`, {
-          method: 'POST',
-          body: JSON.stringify({ content: await toBase64(new Blob([it.bytes])), encoding: 'base64' }),
-          transient: true
-        });
-        treeEntries[idx] = { path: it.path, mode: '100644', type: 'blob', sha: blob.sha };
-      }
-      doneCnt++;
-      if (doneCnt % 12 === 0 || doneCnt === items.length) {
-        toast(`Uploading ${doneCnt}/${items.length} files…`, 'info', { sticky: true });
-      }
-    }
-  });
-  await Promise.all(workers);
-
-  // Chunk tree creation if large
-  let curTree = baseTree;
-  const CHUNK = 450;
-  for (let i = 0; i < treeEntries.length; i += CHUNK) {
-    const slice = treeEntries.slice(i, i + CHUNK);
-    const tree = await ghFetch(`${repoBase}/git/trees`, {
-      method: 'POST',
-      body: JSON.stringify({ base_tree: curTree, tree: slice }),
-      transient: true
-    });
-    curTree = tree.sha;
-  }
-
-  const commit = await ghFetch(`${repoBase}/git/commits`, {
-    method: 'POST',
-    body: JSON.stringify({
-      message: `Upload ${zipName} (${plural(items.length, 'file')}) via GitHub Uploader`,
-      tree: curTree,
-      parents: [parentSha]
-    }),
-    transient: true
-  });
-  await setRef(repoBase, branch, commit.sha, refExists);
-}
-
 /* ==========================================================================
    LIVE BUILD MONITOR HELPERS (Steps, Timer, APK Download, Log Download)
    ========================================================================== */
 function stopApkMonitorTimers() {
-  clearTimeout(monPollTimer);
-  monPollTimer = 0;
+  if (monPollTimer) {
+    wClear(monPollTimer);
+    monPollTimer = 0;
+  }
   clearInterval(monTickTimer);
   monTickTimer = 0;
 }
 
-function stepDur(startedAt, completedAt) {
-  if (!startedAt) return '';
-  const start = Date.parse(startedAt);
-  if (!start) return '';
-  const end = completedAt ? Date.parse(completedAt) : Date.now();
-  const sec = Math.max(0, Math.round((end - start) / 1000));
-  return fmtDur(sec);
+function resetApkMonitorState() {
+  stopApkMonitorTimers();
+  monRuns = [];
+  monRunId = null;
+  monRun = null;
+  monJobs = [];
+  monArtifact = null;
+  monLogCache.clear();
+  awaitNewRunAfterPush = false;
+  prePushRunId = null;
 }
+
 
 function setApkBadge(kind, label) {
   const b = $('apkRunBadge');
@@ -552,41 +426,39 @@ let apkRefreshing = false;
 export async function refreshApkMonitor(opts = {}) {
   const connected = !!(state.connected && state.token && state.username && state.repo);
   const manual = !!opts.manual;
-  const rBtn = $('btnApkRefresh');
-  const rIc = rBtn && rBtn.querySelector('.ic');
+  const rBtns = [$('btnApkRefreshTop'), $('btnApkRefresh')].filter(Boolean);
+  syncApkActionsLink();
 
   if (!connected) {
-    stopApkMonitorTimers();
-    monRuns = [];
-    monRun = null;
-    monJobs = [];
+    resetApkMonitorState();
+    monRepoKey = '';
     if ($('apkMonitorCard')) $('apkMonitorCard').classList.add('hidden');
     if (manual) toast('Connect to GitHub and select a repository first.', 'warn');
     return;
   }
 
   if (apkRefreshing && !manual) return;
+  const seq = ++refreshSeq;
   apkRefreshing = true;
-  if (manual && rBtn) {
-    rBtn.disabled = true;
-    if (rIc) rIc.classList.add('spin');
+  if (manual) {
+    rBtns.forEach(b => {
+      b.disabled = true;
+      const ic = b.querySelector('.ic');
+      if (ic) ic.classList.add('spin');
+    });
     monLogCache.clear();
   }
 
   const repoKey = `${state.username}/${state.repo}`;
   if (repoKey !== monRepoKey) {
     monRepoKey = repoKey;
-    monRuns = [];
-    monRunId = null;
-    monRun = null;
-    monJobs = [];
-    monArtifact = null;
-    monLogCache.clear();
+    resetApkMonitorState();
   }
 
   const repoBase = `${API}/repos/${encodeURIComponent(state.username)}/${encodeURIComponent(state.repo)}`;
   try {
     const data = await ghFetch(`${repoBase}/actions/runs?per_page=20`);
+    if (seq !== refreshSeq) return;
     monRuns = ((data && data.workflow_runs) || []).filter(r => {
       const p = (r.path || '').toLowerCase();
       const n = (r.name || '').toLowerCase();
@@ -602,13 +474,39 @@ export async function refreshApkMonitor(opts = {}) {
       monRunId = monRuns[0].id;
     }
     await fetchRunDetails(repoBase, monRunId);
+    if (seq !== refreshSeq) return;
     renderApkMonitor();
+
+    // Track active builds (or newly pushed run) so failure triggers warning + auto log download
+    if (monRun) {
+      const runKey = String(monRun.id);
+      if (monRun.status !== 'completed') {
+        watchedRunIds.add(runKey);
+        awaitNewRunAfterPush = false;
+      } else if (awaitNewRunAfterPush && monRuns[0] && monRuns[0].id === monRun.id && monRun.id !== prePushRunId) {
+        watchedRunIds.add(runKey);
+        awaitNewRunAfterPush = false;
+        prePushRunId = null;
+      }
+
+      const isFailed = monRun.status === 'completed' &&
+        monRun.conclusion !== 'success' &&
+        monRun.conclusion !== 'cancelled';
+
+      if (isFailed && watchedRunIds.has(runKey) && !autoDownloadedFailRuns.has(runKey)) {
+        markFailAutoDownloaded(runKey);
+        await handleApkBuildFailure(monRun, monJobs);
+      }
+    }
 
     stopApkMonitorTimers();
     if (monRun && monRun.status !== 'completed') {
       monTickTimer = setInterval(updateApkLiveTimers, 1000);
-      monPollTimer = setTimeout(() => {
-        if (!$('viewApk').classList.contains('hidden')) refreshApkMonitor();
+      // Use Web Worker timer so polling keeps running smoothly in the background / other tabs
+      monPollTimer = wSet(() => {
+        if (state.connected && state.token && state.username && state.repo) {
+          refreshApkMonitor();
+        }
       }, 3000);
     }
     if (manual && monRun) {
@@ -622,10 +520,13 @@ export async function refreshApkMonitor(opts = {}) {
     renderApkMonitor();
     if (manual) toast((e && e.message) || 'Could not refresh build status.', 'err');
   } finally {
-    apkRefreshing = false;
-    if (rBtn) {
-      rBtn.disabled = false;
-      if (rIc) rIc.classList.remove('spin');
+    if (seq === refreshSeq) {
+      apkRefreshing = false;
+      rBtns.forEach(b => {
+        b.disabled = false;
+        const ic = b.querySelector('.ic');
+        if (ic) ic.classList.remove('spin');
+      });
     }
   }
 }
@@ -717,30 +618,70 @@ async function getRawJobLogText() {
   return raw;
 }
 
-async function downloadBuildLog(btn) {
-  if (!monRun || !state.token) return;
-  const orig = btn.innerHTML;
-  btn.disabled = true;
-  btn.innerHTML = `${ICON('i-spinner', 'spin')}<span>Downloading…</span>`;
+async function downloadBuildLog(btn, opts = {}) {
+  const silent = !!opts.silent;
+  if (!monRun || !state.token) return false;
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `${ICON('i-spinner', 'spin')}<span>Downloading…</span>`;
+  }
   try {
     const txt = await getRawJobLogText();
     if (txt !== null) {
       const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
       const fname = `${state.repo}-raw-log-#${monRun.run_number || monRun.id}.txt`;
       triggerBlobDownload(blob, fname);
-      toast(`Downloaded ${fname}`);
-    } else {
-      const repoBase = `${API}/repos/${encodeURIComponent(state.username)}/${encodeURIComponent(state.repo)}`;
-      const zipBlob = await fetchAuthBlob(`${repoBase}/actions/runs/${monRun.id}/logs`);
-      const fname = `${state.repo}-raw-logs-#${monRun.run_number || monRun.id}.zip`;
-      triggerBlobDownload(zipBlob, fname);
-      toast(`Downloaded ${fname}`);
+      if (!silent) toast(`Downloaded ${fname}`);
+      return fname;
     }
+    const repoBase = `${API}/repos/${encodeURIComponent(state.username)}/${encodeURIComponent(state.repo)}`;
+    const zipBlob = await fetchAuthBlob(`${repoBase}/actions/runs/${monRun.id}/logs`);
+    const fname = `${state.repo}-raw-logs-#${monRun.run_number || monRun.id}.zip`;
+    triggerBlobDownload(zipBlob, fname);
+    if (!silent) toast(`Downloaded ${fname}`);
+    return fname;
   } catch (e) {
-    toast(e.message || 'Could not download raw log.', 'err');
+    if (!silent) toast(e.message || 'Could not download raw log.', 'err');
+    return false;
   } finally {
-    btn.disabled = false;
-    btn.innerHTML = orig;
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+}
+
+async function handleApkBuildFailure(run, jobs) {
+  let failStep = '';
+  for (const j of (jobs || [])) {
+    const bad = (j.steps || []).find(s => s.conclusion === 'failure' || s.conclusion === 'timed_out');
+    if (bad) { failStep = bad.name; break; }
+  }
+  const runLabel = `#${run.run_number || run.id}`;
+  const reason = failStep ? `Failed at “${failStep}”` : `Status: ${run.conclusion || 'failure'}`;
+
+  // 1. In-app warning notification
+  toast(`⚠ APK Build ${runLabel} failed (${reason}). Downloading raw log…`, 'warn', {
+    action: run.html_url
+      ? { label: 'Open Actions', fn: () => window.open(run.html_url, '_blank', 'noopener,noreferrer') }
+      : undefined
+  });
+
+  // 2. Background browser/system notification
+  notify(
+    `APK Build Failed (${runLabel})`,
+    `${state.repo} · ${reason}. Raw log is downloading automatically.`,
+    `gh-apk-fail-${run.id}`
+  );
+
+  // 3. Automatic raw log download
+  const savedName = await downloadBuildLog(null, { silent: true });
+  if (savedName) {
+    put('apkFailMeta', `${reason} · Auto-downloaded ${savedName}`);
+    toast(`Raw log saved: ${savedName}`, 'ok');
+  } else {
+    put('apkFailMeta', `${reason} · Auto-download blocked; tap Download Raw Log.`);
   }
 }
 
@@ -802,17 +743,6 @@ async function runApkPush() {
       toast(`${c.path} pushed to ${state.repo}!`, 'ok', {
         action: { label: 'Open Actions', fn: () => window.open(actionsUrl, '_blank', 'noopener,noreferrer') }
       });
-    } else if (apkMode === 'zip') {
-      if (!apkZipItems.length) {
-        toast('Choose a ZIP file first.', 'warn');
-        return;
-      }
-      toast(`Pushing ${apkZipFile.name} to repo root…`, 'info', { sticky: true });
-      await pushZipToRoot(repoBase, branch, apkZipItems, apkZipFile.name);
-      pushed = true;
-      toast(`${apkZipFile.name} pushed to repo root!`, 'ok', {
-        action: { label: 'Open Actions', fn: () => window.open(actionsUrl, '_blank', 'noopener,noreferrer') }
-      });
     }
   } catch (e) {
     const msg = e && e.status === 403
@@ -826,7 +756,9 @@ async function runApkPush() {
   }
 
   if (pushed) {
-    setTimeout(() => refreshApkMonitor({ pickLatest: true }), 1800);
+    prePushRunId = (monRuns[0] && monRuns[0].id) || null;
+    awaitNewRunAfterPush = true;
+    wSet(() => refreshApkMonitor({ pickLatest: true }), 1800);
   }
 }
 
@@ -849,8 +781,12 @@ export function switchWorkspaceView(view) {
   if ($('bar')) {
     $('bar').classList.toggle('hidden', !isHome);
   }
-  if (isApk) refreshApkMonitor();
-  else stopApkMonitorTimers();
+  if (isApk) {
+    syncApkActionsLink();
+    refreshApkMonitor();
+  } else if (!monRun || monRun.status === 'completed') {
+    stopApkMonitorTimers();
+  }
 
   if (isPages) onPagesEnter();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -901,32 +837,25 @@ export function initApk({ openConnect, onEnterPages } = {}) {
     toast('Default Android APK YAML loaded');
   });
 
-  $('apkZipPick').addEventListener('click', () => $('inApkZip').click());
-  $('inApkZip').addEventListener('change', e => {
-    const f = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (f) handleApkZip(f);
-  });
+  $('btnApkPush').addEventListener('click', runApkPush);
 
-  const zd = $('apkZipDrop');
-  if (zd) {
-    ['dragenter', 'dragover'].forEach(ev => zd.addEventListener(ev, e => { e.preventDefault(); zd.classList.add('drag'); }));
-    ['dragleave', 'drop'].forEach(ev => zd.addEventListener(ev, () => zd.classList.remove('drag')));
-    zd.addEventListener('drop', e => {
-      e.preventDefault();
-      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f) handleApkZip(f);
+  /* Top Header Actions & Reload Buttons */
+  const actTop = $('btnApkActionsTop');
+  if (actTop) {
+    actTop.addEventListener('click', e => {
+      if (!state.connected || !state.username || !state.repo) {
+        e.preventDefault();
+        toast('Connect to GitHub and select a repository first.', 'warn');
+        onNeedConnect();
+        return;
+      }
+      actTop.href = getActionsUrl();
     });
   }
-
-  $('btnApkClearZip').addEventListener('click', () => {
-    apkZipFile = null;
-    apkZipItems = [];
-    $('apkZipInfo').classList.add('hidden');
-    syncApkPushBtn();
-  });
-
-  $('btnApkPush').addEventListener('click', runApkPush);
+  const refTop = $('btnApkRefreshTop');
+  if (refTop) {
+    refTop.addEventListener('click', () => refreshApkMonitor({ manual: true, pickLatest: true }));
+  }
 
   /* Live Monitor Listeners */
   $('btnApkRefresh').addEventListener('click', () => refreshApkMonitor({ manual: true, pickLatest: true }));
@@ -946,7 +875,15 @@ export function initApk({ openConnect, onEnterPages } = {}) {
   $('btnApkDownloadRawOk').addEventListener('click', e => downloadBuildLog(e.currentTarget));
 
   window.addEventListener('gh:repo-changed', () => {
+    syncApkActionsLink();
+    const nextKey = (state.connected && state.username && state.repo) ? `${state.username}/${state.repo}` : '';
+    if (nextKey !== monRepoKey) {
+      monRepoKey = nextKey;
+      resetApkMonitorState();
+      if ($('apkMonitorCard')) $('apkMonitorCard').classList.add('hidden');
+    }
     if (!$('viewApk').classList.contains('hidden')) refreshApkMonitor({ pickLatest: true });
   });
+  syncApkActionsLink();
   setApkMode('auto');
 }

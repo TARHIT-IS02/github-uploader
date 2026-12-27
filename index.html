@@ -8,7 +8,7 @@
 <meta name="color-scheme" content="dark">
 <link rel="preconnect" href="https://api.github.com" crossorigin>
 <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-<link rel="preload" href="assets/svg/icons.svg?v=20261217c" as="fetch" crossorigin>
+<link rel="preload" href="assets/svg/icons.svg?v=20261227c" as="fetch" crossorigin>
 <title>GitHub Uploader — Push Files, Folders &amp; ZIPs</title>
 <meta name="description" content="Push files, folders and ZIPs to GitHub from your browser.">
 
@@ -16,6 +16,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="assets/favicon/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="48x48" href="assets/favicon/favicon-48x48.png">
 <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon/favicon-16x16.png">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/favicon/favicon-192x192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="assets/favicon/apple-touch-icon.png">
@@ -24,11 +25,11 @@
 <link rel="stylesheet" href="css/tokens.css">
 <link rel="stylesheet" href="css/base.css">
 <link rel="stylesheet" href="css/layout.css">
-<link rel="stylesheet" href="css/components.css">
-<link rel="stylesheet" href="css/forms.css">
-<link rel="stylesheet" href="css/modals.css?v=20261217d">
-<link rel="stylesheet" href="css/manager.css?v=20261217d">
-<link rel="stylesheet" href="css/apk.css">
+<link rel="stylesheet" href="css/components.css?v=20261227d">
+<link rel="stylesheet" href="css/forms.css?v=20261227f">
+<link rel="stylesheet" href="css/modals.css?v=20261227d">
+<link rel="stylesheet" href="css/manager.css?v=20261227c">
+<link rel="stylesheet" href="css/apk.css?v=20261227g">
 <link rel="stylesheet" href="css/responsive.css">
 </head>
 <body>
@@ -142,13 +143,18 @@
   <div id="viewApk" class="hidden" style="margin-top:14px">
     <section class="card">
       <div class="apk-head">
-        <span class="apk-pill"><svg class="ic sm" viewBox="0 0 1200 1200" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" stroke="none" d="M300 100 H730 Q750 100 765 115 L985 335 Q1000 350 1000 370 V1000 A100 100 0 0 1 900 1100 H300 A100 100 0 0 1 200 1000 V900 A100 100 0 0 1 100 800 V550 A100 100 0 0 1 200 450 V200 A100 100 0 0 1 300 100 Z M300 200 H700 V350 A50 50 0 0 0 750 400 H900 V450 H300 Z M300 900 H900 V1000 H300 Z M200 800 L267 550 H333 L400 800 H347 L334 750 H265 L253 800 Z M300 617 L321 700 H278 Z M450 550 H525 A75 75 0 0 1 525 700 H500 V800 H450 Z M500 600 H525 A25 25 0 0 1 525 650 H500 Z M650 550 H700 V643 L748 550 H803 L738 675 L803 800 H747 L700 706 V800 H650 Z"/></svg>APK Build</span>
+        <div class="apk-head-l">
+          <span class="apk-pill"><svg class="ic sm" viewBox="0 0 1200 1200" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" stroke="none" d="M300 100 H730 Q750 100 765 115 L985 335 Q1000 350 1000 370 V1000 A100 100 0 0 1 900 1100 H300 A100 100 0 0 1 200 1000 V900 A100 100 0 0 1 100 800 V550 A100 100 0 0 1 200 450 V200 A100 100 0 0 1 300 100 Z M300 200 H700 V350 A50 50 0 0 0 750 400 H900 V450 H300 Z M300 900 H900 V1000 H300 Z M200 800 L267 550 H333 L400 800 H347 L334 750 H265 L253 800 Z M300 617 L321 700 H278 Z M450 550 H525 A75 75 0 0 1 525 700 H500 V800 H450 Z M500 600 H525 A25 25 0 0 1 525 650 H500 Z M650 550 H700 V643 L748 550 H803 L738 675 L803 800 H747 L700 706 V800 H650 Z"/></svg>APK Build</span>
+          <a id="btnApkActionsTop" class="btn ghost apk-actions-top" href="#" target="_blank" rel="noopener noreferrer" aria-label="Open GitHub Actions"><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-ext"/></svg><span>Actions</span></a>
+        </div>
+        <div class="apk-head-r">
+          <button id="btnApkRefreshTop" class="ibtn apk-refresh-top" type="button" aria-label="Reload build status"><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-refresh"/></svg></button>
+        </div>
       </div>
 
       <div id="apkModes" class="apk-modes" role="group" aria-label="APK Build mode">
         <button class="pk apk-mode on" data-apk-mode="auto" type="button" aria-pressed="true"><svg class="ic" viewBox="0 0 24 24"><use href="#i-auto"/></svg>Auto<small>default workflow</small></button>
         <button class="pk apk-mode" data-apk-mode="file" type="button" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-file"/></svg>File<small>custom YAML</small></button>
-        <button class="pk apk-mode" data-apk-mode="zip" type="button" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-archive"/></svg>ZIP<small>push to root</small></button>
       </div>
 
       <div id="apkAutoPane">
@@ -171,25 +177,6 @@
           <button id="btnApkClearFile" class="btn ghost sm" type="button">Clear</button>
           <button id="btnApkDefault" class="btn ghost sm" type="button">Load default YAML</button>
           <button id="btnApkPaste" class="btn ghost sm" type="button">Paste</button>
-        </div>
-      </div>
-
-      <div id="apkZipPane" class="hidden">
-        <div id="apkZipDrop" class="drop" style="margin-top:0;margin-bottom:14px">
-          <svg class="ic" viewBox="0 0 24 24"><use href="#i-archive"/></svg>
-          <b>Drop Android project or workflow ZIP</b>
-          <span>Extracts directly to the repository root</span>
-          <div style="margin-top:12px">
-            <button id="apkZipPick" class="btn ghost sm" type="button" style="pointer-events:auto">Choose ZIP file</button>
-          </div>
-        </div>
-        <input type="file" id="inApkZip" class="hidden" accept=".zip,application/zip,application/x-zip-compressed">
-        <div id="apkZipInfo" class="apk-box hidden">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px">
-            <b id="apkZipName" style="font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">—</b>
-            <button id="btnApkClearZip" class="ibtn bare" type="button" aria-label="Remove ZIP"><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-x"/></svg></button>
-          </div>
-          <div id="apkZipMeta" style="font-size:12.5px;color:var(--t3)">0 files</div>
         </div>
       </div>
 
@@ -244,7 +231,7 @@
             <span class="mon-res-ic err"><svg class="ic" viewBox="0 0 24 24"><use href="#i-alert"/></svg></span>
             <div class="mon-res-txt">
               <b>APK Build Failed</b>
-              <small id="apkFailMeta">Download the raw log to inspect what went wrong.</small>
+              <small id="apkFailMeta">Raw log is auto-downloaded when a live build fails.</small>
             </div>
           </div>
           <div class="mon-res-actions">
@@ -729,6 +716,6 @@
   </div>
 </div>
 
-<script type="module" src="js/main.js?v=20261217d"></script>
+<script type="module" src="js/main.js?v=20261227e"></script>
 </body>
 </html>

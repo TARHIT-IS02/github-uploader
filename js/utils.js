@@ -29,7 +29,7 @@ export const put = (id, t) => {
   if (e && e.textContent !== t) e.textContent = t;
 };
 
-const SVG_CACHE_KEY = 'ghSvgSprite_20261217c';
+const SVG_CACHE_KEY = 'ghSvgSprite_20261227c';
 function injectSvgSprite(text) {
   if (!text) return false;
   const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
@@ -49,11 +49,17 @@ export async function loadSvgSprite() {
   try { cached = sessionStorage.getItem(SVG_CACHE_KEY) || ''; } catch (_) {}
   if (cached && injectSvgSprite(cached)) return;
   try {
-    const res = await fetch('assets/svg/icons.svg?v=20261217c', { cache: 'default' });
+    const res = await fetch('assets/svg/icons.svg?v=20261227c', { cache: 'default' });
     if (!res.ok) return;
     const text = await res.text();
     if (injectSvgSprite(text)) {
-      try { sessionStorage.setItem(SVG_CACHE_KEY, text); } catch (_) {}
+      try {
+        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+          const k = sessionStorage.key(i);
+          if (k && k.startsWith('ghSvgSprite_') && k !== SVG_CACHE_KEY) sessionStorage.removeItem(k);
+        }
+        sessionStorage.setItem(SVG_CACHE_KEY, text);
+      } catch (_) {}
     }
   } catch (e) {
     console.warn('Could not load SVG icon sprite:', e);
@@ -237,3 +243,13 @@ export const mkItem = (path, size, blob) => {
 };
 
 export const fullPath = p => (state.targetPath ? `${state.targetPath}/${p}` : p);
+
+/** Elapsed duration string between two ISO timestamps (or until now). */
+export function stepDur(startedAt, completedAt) {
+  if (!startedAt) return '';
+  const start = Date.parse(startedAt);
+  if (!start) return '';
+  const end = completedAt ? Date.parse(completedAt) : Date.now();
+  const sec = Math.max(0, Math.round((end - start) / 1000));
+  return fmtDur(sec);
+}
