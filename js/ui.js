@@ -570,12 +570,20 @@ export function initUI() {
   addEventListener('unhandledrejection', e => {
     e.preventDefault();
     if (e.reason && e.reason.cancelled) return;
+    const msg = (e.reason && e.reason.message) || '';
+    if (!msg || /AbortError|ResizeObserver/i.test(msg)) return;
     console.error('Unhandled rejection:', e.reason);
-    softToast((e.reason && e.reason.message) || 'Something went wrong.');
+    softToast(msg);
   });
   addEventListener('error', e => {
-    console.error('Unexpected error:', e.error || e.message);
-    softToast('Unexpected error. Please try again.');
+    const msg = (e && e.message) || '';
+    if (
+      !msg ||
+      /ResizeObserver loop/i.test(msg) ||
+      /^Script error\.?$/i.test(msg) ||
+      (e.filename && !e.filename.startsWith(location.origin))
+    ) return;
+    console.error('Runtime error:', e.error || msg);
   });
 
   document.querySelectorAll('.ov .md').forEach(m => m.setAttribute('tabindex', '-1'));
